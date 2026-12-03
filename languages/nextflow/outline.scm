@@ -1,28 +1,52 @@
 (process_definition
   "process" @context
-  (identifier) @name) @item
+  name: (identifier) @name) @item
 
 (workflow_definition
   "workflow" @context
-  (identifier) @name) @item
+  name: (identifier) @name) @item
 
 (workflow_definition
-  "workflow" @name
-  .
-  "{") @item
+  !name
+  "workflow" @name) @item
 
-(workflow_event_handler
-  "workflow" @context
-  "." @context
-  (identifier) @name) @item
+(agent_definition
+  "agent" @context
+  name: (identifier) @name) @item
 
 (function_definition
-  !return_type
   "def" @context
-  .
-  (identifier) @name) @item
+  name: (identifier) @name) @item
 
 (function_definition
-  return_type: (_) @context
   .
-  (identifier) @name) @item
+  return_type: (type) @context
+  name: (identifier) @name) @item
+
+(record_definition
+  "record" @context
+  name: (identifier) @name) @item
+
+(enum_definition
+  "enum" @context
+  name: (identifier) @name) @item
+
+(params_definition "params" @name) @item
+(output_definition "output" @name) @item
+
+(call_expression
+  function: (member_expression
+    object: (identifier) @_workflow @context
+    "." @context
+    property: (identifier) @name)
+  (#eq? @_workflow "workflow")
+  (#any-of? @name "onComplete" "onError")) @item
+
+(assignment
+  left: (member_expression
+    object: (identifier) @_workflow @context
+    "." @context
+    property: (identifier) @name)
+  right: (closure)
+  (#eq? @_workflow "workflow")
+  (#any-of? @name "onComplete" "onError")) @item

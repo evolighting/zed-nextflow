@@ -1,21 +1,27 @@
-; Highlight shell code embedded in process script, shell, and stub bodies.
-(script_content
-  (interpolated_triple_quoted_string
-    (triple_string_content) @injection.content)
+;; Bash injection into process script/shell/stub bodies: the string that ends
+;; the section. Only the content chunks are captured, so quote delimiters and
+;; ${...} interpolations stay Nextflow. injection.combined merges the chunks
+;; around interpolations into one bash document.
+;;
+;; exec: bodies are Groovy, so they are left alone.
+
+(script_section
+  ["script" "shell"]
+  (expression_statement
+    (string (string_content) @injection.content)) .
   (#set! injection.language "bash")
   (#set! injection.combined))
 
-(script_content
-  (interpolated_string
-    (string_content) @injection.content)
+(stub_section
+  (expression_statement
+    (string (string_content) @injection.content)) .
   (#set! injection.language "bash")
   (#set! injection.combined))
 
-(script_content
-  (string_literal) @injection.content
-  (#set! injection.language "bash"))
-
-(script_content
-  (triple_quoted_string) @injection.content
-  (#set! injection.language "bash"))
+;; A process with no section labels: the body is an implicit script.
+(process_definition
+  (expression_statement
+    (string (string_content) @injection.content)) .
+  (#set! injection.language "bash")
+  (#set! injection.combined))
 

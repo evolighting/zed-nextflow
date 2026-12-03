@@ -8,7 +8,7 @@ repository = "https://github.com/evolighting/zed-nextflow"
 
 [grammars.nextflow]
 repository = "https://github.com/nextflow-io/tree-sitter-nextflow"
-rev = "69a72c6cf4e90609b8558fc05d7d17a5f3df7894"
+rev = "b27430d88bf201d559dc1be426988388da8e5a54" # v0.4.1
 
 [language_servers.nextflow-language-server]
 name = "Nextflow Language Server"

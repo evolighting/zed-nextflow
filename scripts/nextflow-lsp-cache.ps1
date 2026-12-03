@@ -15,7 +15,7 @@ param(
         if ($env:NEXTFLOW_LANGUAGE_VERSION) {
             $env:NEXTFLOW_LANGUAGE_VERSION
         } else {
-            "26.04"
+            "26.10"
         }
     )
 )
@@ -28,7 +28,7 @@ $AssetName = "language-server-all.jar"
 
 if ($LanguageVersion -notmatch '^[0-9]+\.[0-9]+$') {
     [Console]::Error.WriteLine(
-        "Invalid language version: {0} (expected e.g. 26.04)",
+        "Invalid language version: {0} (expected e.g. 26.10)",
         $LanguageVersion
     )
     exit 2

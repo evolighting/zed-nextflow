@@ -1,132 +1,159 @@
-; General identifiers are refined by the more specific captures below.
+;; Syntax highlighting for Nextflow.
+;; The tree-sitter CLI gives later patterns precedence, so general captures
+;; come first and specific ones override them.
+
 (identifier) @variable
-(parameter) @variable.parameter
+
+((identifier) @variable.special
+  (#any-of? @variable.special
+    "params" "task" "workflow" "nextflow" "log" "launchDir" "moduleDir"
+    "projectDir" "workDir" "baseDir" "secrets"))
+
+((identifier) @type.builtin
+  (#any-of? @type.builtin "Channel" "channel"))
+
+;; ========================================
+;; KEYWORDS
+;; ========================================
 
 [
   "process"
   "workflow"
+  "agent"
   "include"
+  "from"
+  "import"
   "nextflow"
   "params"
+  "record"
+  "enum"
+  "tuple"
   "def"
   "as"
-  "from"
   "new"
-  "tuple"
-  "template"
+] @keyword
+
+[
   "if"
-  "for"
   "else"
-  "assert"
-  "return"
+  "for"
   "try"
   "catch"
   "finally"
-  "exit"
+  "return"
+  "throw"
+  "assert"
 ] @keyword
 
 [
   "in"
+  "!in"
   "instanceof"
+  "!instanceof"
 ] @keyword
 
+;; Section labels
 [
-  "env"
-  "Channel"
-] @type.builtin
-
-[
+  "input"
+  "output"
+  "stage"
+  "topic"
+  "when"
   "script"
   "shell"
   "exec"
   "stub"
-  "input:"
-  "output:"
-  "when:"
-  "main:"
-  "take:"
-  "emit:"
+  "prompt"
+  "take"
+  "main"
+  "emit"
+  "publish"
+  "onComplete"
+  "onError"
 ] @label
 
+(output_definition "output" @keyword)
+
+(labeled_statement label: (identifier) @label)
+
+;; ========================================
+;; DEFINITIONS
+;; ========================================
+
+(process_definition name: (identifier) @function)
+(workflow_definition name: (identifier) @function)
+(agent_definition name: (identifier) @function)
+(function_definition name: (identifier) @function)
+(include_item name: (identifier) @function)
+(include_item alias: (identifier) @function)
+
+(parameter name: (identifier) @variable.parameter)
+(workflow_take name: (identifier) @variable.parameter)
+(process_input name: (identifier) @variable.parameter)
+
+(param_declaration name: (identifier) @property)
+(param_assignment (identifier) @property)
+(feature_flag (identifier) @property)
+(record_field name: (identifier) @property)
+(workflow_emit name: (identifier) @property)
+(workflow_publish name: (identifier) @property)
+(process_output name: (identifier) @property)
+(output_declaration name: (identifier) @property)
+
+(record_definition name: (identifier) @type)
+(enum_definition name: (identifier) @type)
+(enum_constant) @constant
+(type (identifier) @type)
+
+;; ========================================
+;; CALLS AND PROPERTIES
+;; ========================================
+
+(member_expression property: (identifier) @property)
+(named_argument name: (identifier) @property)
+
+(call_expression function: (identifier) @function)
+(call_expression function: (member_expression property: (identifier) @function))
+(command_expression function: (identifier) @function)
+(command_expression function: (member_expression property: (identifier) @function))
+
+;; Process directives: tag "x", cpus 4, memory { 2.GB * task.attempt }
 (process_definition
-  (identifier) @function)
+  (expression_statement
+    [
+      (command_expression function: (identifier) @keyword)
+      (call_expression function: (identifier) @keyword)
+    ]))
 
-(workflow_definition
-  (identifier) @function)
+;; Agent directives: model 'openai/gpt-5-mini', tools 'fs:*', tools()
+(agent_definition
+  (expression_statement
+    [
+      (command_expression function: (identifier) @keyword)
+      (call_expression function: (identifier) @keyword)
+    ]))
 
-(function_definition
-  !return_type
-  .
-  (identifier) @function)
+;; Legacy input/output qualifiers: val x, path "*.bam", tuple val(meta), path(x)
+(input_section
+  (expression_statement
+    (command_expression function: (identifier) @type.builtin)))
+(output_section
+  (expression_statement
+    (command_expression function: (identifier) @type.builtin)))
+(input_section
+  (expression_statement
+    (command_expression
+      arguments: (argument_list (call_expression function: (identifier) @type.builtin)))))
+(output_section
+  (expression_statement
+    (command_expression
+      arguments: (argument_list (call_expression function: (identifier) @type.builtin)))))
+((output_section (process_output name: (identifier) @type.builtin))
+  (#any-of? @type.builtin "stdout" "stdin"))
 
-(function_definition
-  return_type: (_) @type
-  .
-  (identifier) @function)
-
-(function_definition
-  (identifier) @variable.parameter)
-
-(directive
-  .
-  (identifier) @keyword)
-
-(function_call
-  (identifier) @function)
-
-(process_invocation
-  (identifier) @function)
-
-(command_expression
-  .
-  (identifier) @function)
-
-(input_declaration
-  (simple_statement
-    (simple_expression
-      (command_expression
-        .
-        (identifier) @type.builtin))))
-
-(output_declaration
-  (simple_statement
-    (simple_expression
-      (identifier) @type.builtin)))
-
-(workflow_event_handler
-  (identifier) @function)
-
-(process_output
-  "out" @variable.special)
-
-(parameter
-  (identifier) @property)
-
-(feature_flag
-  (identifier) @property)
-
-(method_call
-  "."
-  .
-  (identifier) @property)
-
-(method_call
-  (identifier) @function
-  .
-  "(")
-
-(method_call
-  (identifier) @function
-  .
-  (closure))
-
-(channel_factory
-  (identifier) @function)
-
-(dotted_identifier
-  "."
-  .
-  (identifier) @property)
+;; ========================================
+;; OPERATORS AND PUNCTUATION
+;; ========================================
 
 [
   "="
@@ -138,10 +165,14 @@
   "**="
   "<<="
   ">>="
+  ">>>="
   "&="
   "|="
   "^="
   "?="
+] @operator
+
+[
   "=="
   "!="
   "<"
@@ -151,10 +182,10 @@
   "&&"
   "||"
   "=~"
-  "!~"
   "==~"
   "<=>"
   "?:"
+  "?"
   "!"
   "+"
   "-"
@@ -165,9 +196,17 @@
   ".."
   "..<"
   "<<"
+  ">>"
+  ">>>"
   "&"
   "^"
   "~"
+  "?."
+  "*."
+] @operator
+
+;; Channel pipes and closure arrows
+[
   "|"
   "->"
 ] @operator
@@ -183,32 +222,31 @@
 
 [
   ","
-  ";"
   ":"
   "."
 ] @punctuation.delimiter
 
-(string_literal) @string
-(triple_quoted_string) @string
+;; ========================================
+;; LITERALS
+;; ========================================
+
 (string) @string
-(slashy_string) @string.regex
-(interpolated_string) @string
-(interpolated_triple_quoted_string) @string
-(interpolated_string "\"" @string)
-(interpolated_triple_quoted_string "\"\"\"" @string)
 (string_content) @string
-(triple_string_content) @string
-(interpolation) @embedded
 (escape_sequence) @string.escape
+(interpolation) @embedded
+(slashy_string) @string.regex
 
 (integer_literal) @number
 (float_literal) @number
-(number) @number
 (boolean_literal) @boolean
-(boolean) @boolean
+(null_literal) @constant
+
+;; ========================================
+;; COMMENTS
+;; ========================================
 
 (line_comment) @comment
 (block_comment) @comment
 (shebang) @comment
 
-(script_content) @embedded
+(ERROR) @error

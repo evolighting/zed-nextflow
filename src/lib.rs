@@ -3,7 +3,7 @@ use std::fs;
 use zed_extension_api::{self as zed, Os, current_platform, process, settings::LspSettings};
 
 const LANGUAGE_SERVER_ID: &str = "nextflow-language-server";
-const DEFAULT_LANGUAGE_VERSION: &str = "26.04";
+const DEFAULT_LANGUAGE_VERSION: &str = "26.10";
 const UNIX_CACHE_MANAGER_PATH: &str = "nextflow-lsp-cache";
 const UNIX_CACHE_MANAGER_SCRIPT: &str = include_str!("../scripts/nextflow-lsp-cache");
 const WINDOWS_CACHE_MANAGER_PATH: &str = "nextflow-lsp-cache.ps1";
@@ -159,14 +159,14 @@ impl NextflowExtension {
         match configured {
             Some(value) => Self::normalize_language_version(value).ok_or_else(|| {
                 format!(
-                    "lsp.{LANGUAGE_SERVER_ID}.settings.nextflow.languageVersion must look like \"26.04\""
+                    "lsp.{LANGUAGE_SERVER_ID}.settings.nextflow.languageVersion must look like \"26.10\""
                 )
             }),
             None => Ok(DEFAULT_LANGUAGE_VERSION.to_string()),
         }
     }
 
-    fn shared_cache_jar(
+    fn shared_cache_server(
         language_server_id: &zed::LanguageServerId,
         worktree: &zed::Worktree,
     ) -> zed::Result<String> {
@@ -189,15 +189,15 @@ impl NextflowExtension {
             ));
         }
 
-        let jar_path = String::from_utf8(output.stdout)
+        let server_path = String::from_utf8(output.stdout)
             .map_err(|_| "Nextflow language-server cache returned a non-UTF-8 path".to_string())?;
-        let jar_path = jar_path.trim();
-        if jar_path.is_empty() {
+        let server_path = server_path.trim();
+        if server_path.is_empty() {
             return Err(format!(
-                "Nextflow language-server cache returned no JAR for {language_version}"
+                "Nextflow language-server cache returned no server for {language_version}"
             ));
         }
-        Ok(jar_path.to_string())
+        Ok(server_path.to_string())
     }
 }
 
@@ -215,16 +215,23 @@ impl zed::Extension for NextflowExtension {
             return Ok(command);
         }
 
+        let server = Self::shared_cache_server(language_server_id, worktree)?;
+        if !server.ends_with(".jar") {
+            return Ok(zed::Command {
+                command: server,
+                args: Vec::new(),
+                env: worktree.shell_env(),
+            });
+        }
+
         let java = worktree.which("java").ok_or_else(|| {
             format!(
                 "Java 17 or later is required by the Nextflow language server. Install Java and make `java` available on PATH, or configure lsp.{LANGUAGE_SERVER_ID}.binary."
             )
         })?;
-        let jar = Self::shared_cache_jar(language_server_id, worktree)?;
-
         Ok(zed::Command {
             command: java,
-            args: vec!["-jar".to_string(), jar],
+            args: vec!["-jar".to_string(), server],
             env: worktree.shell_env(),
         })
     }

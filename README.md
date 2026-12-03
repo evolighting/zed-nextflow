@@ -8,23 +8,38 @@ Nextflow Tree-sitter grammar and language server.
 ## Features
 
 - Tree-sitter highlighting for `.nf`, `.nf.test`, and `.config` files
-- Bash highlighting inside `script:`, `shell:`, and `stub:` bodies
+- Bash highlighting inside `script:`, `shell:`, `stub:`, and implicit process bodies
 - Bracket matching, automatic indentation, code outline, and Vim text objects
 - LSP completion, diagnostics, formatting, hover, navigation, references,
   rename, document symbols, and semantic tokens
 - Separate `nextflow` and `nextflow-config` LSP document identifiers
-- A shared `~/.nextflow/lsp/vXX.YY/` cache compatible with the official VS Code
-  extension, plus an explicit cache check/update command
+- A shared `~/.nextflow/lsp/vXX.YY/` cache for VS Code-compatible JARs and
+  standalone bundles, plus an explicit cache check/update command
 
-The language server requires Java 17 or later. Make sure `java` is available
-on the shell `PATH` that Zed inherits.
+On Linux (x64/arm64) and Apple silicon macOS, current language-server releases
+provide standalone bundles with their own Java runtime. On Windows, Intel
+macOS, other platforms, or older releases without a matching bundle, the
+extension uses a JAR and requires Java 17 or later on the shell `PATH` that
+Zed inherits.
 
 ## Install for development
+
+Install Rust through `rustup` on the machine running Zed, then clone this
+repository:
+
+```sh
+git clone https://github.com/evolighting/zed-nextflow.git
+cd zed-nextflow
+```
 
 1. Open Zed's Extensions view (`zed: extensions`).
 2. Select **Install Dev Extension**.
 3. Select this `zed-nextflow` directory.
 4. Open `examples/main.nf` to exercise highlighting and LSP startup.
+
+For SSH projects, install the dev extension from a local checkout on the
+machine running the Zed UI. Zed propagates installed extensions to the remote
+server, where the language server runs.
 
 Zed compiles Rust extensions for `wasm32-wasip2` and builds the configured
 Tree-sitter grammar during dev-extension installation. See the official
@@ -32,49 +47,59 @@ Tree-sitter grammar during dev-extension installation. See the official
 and [language extensions](https://zed.dev/docs/extensions/languages)
 documentation for prerequisites and troubleshooting.
 
-The extension defaults to the `26.04` language line and selects the greatest
-stable patch JAR in `~/.nextflow/lsp/v26.04/`, using the same directory and
-filename convention as the official VS Code extension. If the cache is empty,
-the first LSP startup downloads the newest matching stable release. Existing
-cached JARs are never deleted, so VS Code and Zed can safely reuse them.
+The extension defaults to the `26.10` language line and selects the greatest
+stable patch in `~/.nextflow/lsp/v26.10/`, using the same directory and filename
+conventions as the official VS Code extension. For the same patch, a valid
+bundle for the host platform takes precedence over a JAR. If the cache is
+empty, the first LSP startup downloads the newest matching stable release,
+preferring a bundle when one is available. Existing valid cached installations
+are retained, so VS Code and Zed can safely reuse them.
 
 The cache operations run in the worktree environment. The extension uses
 PowerShell (`pwsh` or Windows PowerShell) on Windows and Bash on Linux/macOS.
-Both implementations first reuse the greatest matching patch JAR already in
-the VS Code-compatible cache; only an empty cache triggers a GitHub query and
-download. In an SSH project, platform detection, the cache, Java executable,
-and network access are all on the remote host.
+Both implementations first reuse the greatest matching cached patch; only an
+empty cache triggers a GitHub query and download. PowerShell uses JARs on
+Windows, where upstream does not yet provide bundles. In an SSH project,
+platform detection, the cache, runtime, and network access are all on the remote
+host.
 
 ## Check or update the shared LSP cache
 
-The bundled command supports `check`, `update`, and `resolve`:
+The bundled command supports `check`, `update`, and `resolve`. Omitting the
+language version uses `NEXTFLOW_LANGUAGE_VERSION`, or `26.10` if unset:
 
 ```sh
-./scripts/nextflow-lsp-cache check 26.04
-./scripts/nextflow-lsp-cache update 26.04
-./scripts/nextflow-lsp-cache resolve 26.04
+./scripts/nextflow-lsp-cache check 26.10
+./scripts/nextflow-lsp-cache update 26.10
+./scripts/nextflow-lsp-cache resolve 26.10
 ```
 
 On Windows PowerShell:
 
 ```powershell
-.\scripts\nextflow-lsp-cache.ps1 check 26.04
-.\scripts\nextflow-lsp-cache.ps1 update 26.04
-.\scripts\nextflow-lsp-cache.ps1 resolve 26.04
+.\scripts\nextflow-lsp-cache.ps1 check 26.10
+.\scripts\nextflow-lsp-cache.ps1 update 26.10
+.\scripts\nextflow-lsp-cache.ps1 resolve 26.10
 ```
 
 To make it available from any directory on a development machine:
 
 ```sh
 install -Dm755 scripts/nextflow-lsp-cache ~/.local/bin/nextflow-lsp-cache
-nextflow-lsp-cache check 26.04
-nextflow-lsp-cache update 26.04
+nextflow-lsp-cache check 26.10
+nextflow-lsp-cache update 26.10
 ```
 
-Downloads use a process-specific temporary file in the target cache directory,
-verify the JAR/ZIP signature, and rename it atomically. Set `GITHUB_TOKEN` if
-anonymous GitHub API rate limits are a concern. The optional
-`NEXTFLOW_LSP_CACHE_DIR` environment variable overrides the cache root.
+`resolve` writes a single path: either a bundle's `bin/nextflow-lsp` launcher or
+a JAR. `update` prefers the matching bundle even if the same patch is already
+cached as a JAR. It preserves the JAR for other editors or platforms.
+
+Downloads use a temporary location in the target cache directory. Bundles are
+verified against the release's SHA-256 checksum and extracted before the
+complete directory is renamed into place; JARs are checked for a ZIP signature
+and renamed atomically. Set `GITHUB_TOKEN` if anonymous GitHub API rate limits
+are a concern. The optional `NEXTFLOW_LSP_CACHE_DIR` environment variable
+overrides the cache root.
 
 ## Recommended Zed settings
 
@@ -98,7 +123,7 @@ Tree-sitter highlights:
     "nextflow-language-server": {
       "settings": {
         "nextflow": {
-          "languageVersion": "26.04",
+          "languageVersion": "26.10",
           "completion": {
             "extended": true,
             "maxItems": 100
@@ -120,7 +145,10 @@ The extension supplies the same sensible workspace defaults as the VS Code
 extension. User-provided values are recursively merged over those defaults and
 the result is sent through `workspace/didChangeConfiguration`.
 `nextflow.languageVersion` also selects the shared cache subdirectory and must
-use a `YY.MM` value.
+use a `YY.MM` value. Older language lines remain supported: set it to `26.04`
+or `25.10`, for example, and restart the language server. For the standalone
+cache commands, pass the version explicitly (for example,
+`nextflow-lsp-cache update 26.04`) or set `NEXTFLOW_LANGUAGE_VERSION`.
 
 ## Verify the language server
 
@@ -135,32 +163,31 @@ workflow {
 
 The official language server should offer `info`, `error`, and `warn`. Use
 `dev: open language server logs` to inspect `Nextflow Language Server`; its
-Server Info should show the selected Java executable and cached JAR. After a
-source change, run `zed: rebuild dev extension`, followed by
+Server Info should show the selected bundle launcher, or Java executable and
+cached JAR. After a source change, run `zed: rebuild dev extension`, followed by
 `editor: restart language server`. With an SSH project, the process and cache
 are on the remote host, while the logs viewer remains in the local Zed UI.
 
 ### Zed SSH session limitation
 
-Zed currently has open upstream issues where extension-provided language
-servers are not rebound to restored buffers after an SSH reconnect or an
-extension upload. A characteristic log sequence is a language-server start
-immediately followed by another `Loaded language server` entry, after which the
-server process disappears and the LSP logs remain empty:
+Upstream reports describe language servers disappearing or failing to attach
+to buffers after an SSH reconnect. If a language-server start is immediately
+followed by another `Loaded language server` entry, the server disappears, or
+LSP logs remain empty, these reports may be relevant:
 
 - [zed-industries/zed#31468](https://github.com/zed-industries/zed/issues/31468)
 - [zed-industries/zed#60328](https://github.com/zed-industries/zed/issues/60328)
 
-This occurs before the extension's language-server callback can run and cannot
-currently be repaired by the extension itself. Wait for `Finished uploading
-extension nextflow`, then close all restored Nextflow buffers and explicitly
-open a different `.nf` file. If the remote workspace remains stale, create a
-fresh remote project window rooted at the pipeline repository rather than
-reconnecting to the restored window.
+Issue #60328 was closed due to inactivity on 2026-11-06; that closure does not
+confirm a fix. Reproduction can depend on the Zed version and session state.
+If affected, wait for `Finished uploading extension nextflow`, then close all
+restored Nextflow buffers and explicitly open a different `.nf` file. If the
+remote workspace remains stale, try a fresh remote project window rooted at
+the pipeline repository or restart Zed.
 
 ## Custom language-server command
 
-The `binary` setting replaces the entire automatically managed Java/JAR
+The `binary` setting replaces the entire automatically managed bundle or Java/JAR
 command. This is useful for a locally built server, a preview release, or a
 Java executable that is not on `PATH`:
 
@@ -196,17 +223,22 @@ cargo fmt --check
 cargo check
 cargo check --target wasm32-wasip2
 bash -n scripts/nextflow-lsp-cache
-scripts/nextflow-lsp-cache check 26.04
+python3 -m unittest discover -s tests -v
+scripts/nextflow-lsp-cache check 26.10
 ```
 
-On Windows, run `.\scripts\nextflow-lsp-cache.ps1 check 26.04` from
+On Windows, run `.\scripts\nextflow-lsp-cache.ps1 check 26.10` from
 PowerShell to validate the platform-specific cache manager.
 
-Query files can be checked against the sibling grammar checkout used to create
-this project:
+Query checks require the exact grammar revision pinned in `extension.toml`
+(`v0.4.1`) and its pinned CLI. Use a separate checkout or update your reference
+checkout after preserving any local work. An older `0.3.0` checkout cannot
+validate these queries:
 
 ```sh
-tree-sitter query languages/nextflow/highlights.scm examples/main.nf
+git clone --branch v0.4.1 --depth 1 https://github.com/nextflow-io/tree-sitter-nextflow /tmp/tree-sitter-nextflow
+npm ci --prefix /tmp/tree-sitter-nextflow
+NEXTFLOW_GRAMMAR_DIR=/tmp/tree-sitter-nextflow python3 -m unittest discover -s tests -v
 ```
 
 The source repository is
@@ -219,3 +251,4 @@ Zed extensions are published through the
 - [`nextflow-io/tree-sitter-nextflow`](https://github.com/nextflow-io/tree-sitter-nextflow)
 - [`nextflow-io/language-server`](https://github.com/nextflow-io/language-server)
 - [`nextflow-io/vscode-language-nextflow`](https://github.com/nextflow-io/vscode-language-nextflow)
+- [`nextflow-io/zed-nextflow`](https://github.com/nextflow-io/zed-nextflow)
