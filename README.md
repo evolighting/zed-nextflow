@@ -168,6 +168,12 @@ cached JAR. After a source change, run `zed: rebuild dev extension`, followed by
 `editor: restart language server`. With an SSH project, the process and cache
 are on the remote host, while the logs viewer remains in the local Zed UI.
 
+If version `0.1.4` reports `bash: nextflow-lsp-cache: No such file or directory`,
+update the checkout with `git pull --ff-only`, rebuild the dev extension, and
+restart the language server. Version `0.1.5` passes absolute paths to the
+embedded cache scripts so startup works when Zed's host process has a different
+working directory from the extension.
+
 ### Zed SSH session limitation
 
 Upstream reports describe language servers disappearing or failing to attach

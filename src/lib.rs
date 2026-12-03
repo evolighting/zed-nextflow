@@ -1,4 +1,4 @@
-use std::fs;
+use std::{env, fs, path::Path};
 
 use zed_extension_api::{self as zed, Os, current_platform, process, settings::LspSettings};
 
@@ -57,12 +57,20 @@ fn merge_configuration(defaults: &mut zed::serde_json::Value, overrides: zed::se
 }
 
 impl NextflowExtension {
-    fn install_cache_manager(path: &str, contents: &str) -> zed::Result<()> {
-        if fs::read(path).ok().as_deref() == Some(contents.as_bytes()) {
-            return Ok(());
+    fn install_cache_manager(
+        directory: &Path,
+        filename: &str,
+        contents: &str,
+    ) -> zed::Result<String> {
+        let path = directory.join(filename);
+        let path = path
+            .to_str()
+            .ok_or_else(|| "Nextflow cache-manager path is not valid UTF-8".to_string())?;
+        if fs::read(path).ok().as_deref() != Some(contents.as_bytes()) {
+            fs::write(path, contents)
+                .map_err(|error| format!("failed to install cache manager {path}: {error}"))?;
         }
-        fs::write(path, contents)
-            .map_err(|error| format!("failed to install cache manager {path}: {error}"))
+        Ok(path.to_string())
     }
 
     fn windows_powershell(worktree: &zed::Worktree) -> zed::Result<&'static str> {
@@ -80,34 +88,53 @@ impl NextflowExtension {
         worktree: &zed::Worktree,
         language_version: &str,
     ) -> zed::Result<process::Command> {
-        match current_platform().0 {
+        let os = current_platform().0;
+        let command = match os {
+            Os::Windows => Self::windows_powershell(worktree)?,
+            Os::Linux | Os::Mac => "bash",
+        };
+        let directory = env::current_dir().map_err(|error| {
+            format!("failed to locate the Nextflow extension directory: {error}")
+        })?;
+        Ok(
+            Self::cache_manager_process(os, command, language_version, &directory)?
+                .envs(worktree.shell_env()),
+        )
+    }
+
+    fn cache_manager_process(
+        os: Os,
+        command: &str,
+        language_version: &str,
+        directory: &Path,
+    ) -> zed::Result<process::Command> {
+        // WASI's directory is the extension's work directory. Native child
+        // processes inherit Zed's directory, so pass the installed absolute path.
+        match os {
             Os::Windows => {
-                Self::install_cache_manager(
+                let path = Self::install_cache_manager(
+                    directory,
                     WINDOWS_CACHE_MANAGER_PATH,
                     WINDOWS_CACHE_MANAGER_SCRIPT,
                 )?;
-                let command = Self::windows_powershell(worktree)?;
-                Ok(process::Command::new(command)
-                    .args([
-                        "-NoLogo",
-                        "-NoProfile",
-                        "-NonInteractive",
-                        "-ExecutionPolicy",
-                        "Bypass",
-                        "-File",
-                        WINDOWS_CACHE_MANAGER_PATH,
-                        "resolve",
-                        language_version,
-                    ])
-                    .envs(worktree.shell_env()))
+                Ok(process::Command::new(command).args([
+                    "-NoLogo",
+                    "-NoProfile",
+                    "-NonInteractive",
+                    "-ExecutionPolicy",
+                    "Bypass",
+                    "-File",
+                    &path,
+                    "resolve",
+                    language_version,
+                ]))
             }
             Os::Linux | Os::Mac => {
                 // Normalize CRLF before an embedded script reaches a Unix shell.
                 let script = UNIX_CACHE_MANAGER_SCRIPT.replace("\r\n", "\n");
-                Self::install_cache_manager(UNIX_CACHE_MANAGER_PATH, &script)?;
-                Ok(process::Command::new("bash")
-                    .args([UNIX_CACHE_MANAGER_PATH, "resolve", language_version])
-                    .envs(worktree.shell_env()))
+                let path =
+                    Self::install_cache_manager(directory, UNIX_CACHE_MANAGER_PATH, &script)?;
+                Ok(process::Command::new(command).args([&path, "resolve", language_version]))
             }
         }
     }
@@ -269,6 +296,95 @@ impl zed::Extension for NextflowExtension {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    struct TestDirectory(std::path::PathBuf);
+
+    impl TestDirectory {
+        fn new() -> Self {
+            let nonce = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos();
+            let path = env::temp_dir().join(format!(
+                "nextflow cache regression {} {nonce}",
+                std::process::id()
+            ));
+            fs::create_dir_all(&path).unwrap();
+            Self(path)
+        }
+    }
+
+    impl Drop for TestDirectory {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn cache_manager_runs_from_a_different_host_directory() {
+        let temporary = TestDirectory::new();
+        let extension_directory = temporary.0.join("extension work directory");
+        let host_directory = temporary.0.join("host work directory");
+        let cache = temporary.0.join("shared cache");
+        fs::create_dir_all(&extension_directory).unwrap();
+        fs::create_dir_all(&host_directory).unwrap();
+        fs::create_dir_all(cache.join("v26.10")).unwrap();
+        let jar = cache.join("v26.10/v26.10.2.jar");
+        fs::write(&jar, b"PK\x03\x04").unwrap();
+
+        for os in [Os::Linux, Os::Mac] {
+            let command =
+                NextflowExtension::cache_manager_process(os, "bash", "26.10", &extension_directory)
+                    .unwrap();
+            let output = std::process::Command::new(&command.command)
+                .args(&command.args)
+                .envs(command.env)
+                .env("NEXTFLOW_LSP_CACHE_DIR", &cache)
+                .current_dir(&host_directory)
+                .output()
+                .unwrap();
+
+            assert!(
+                output.status.success(),
+                "{}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            assert_eq!(
+                String::from_utf8(output.stdout).unwrap().trim(),
+                jar.to_str().unwrap()
+            );
+        }
+    }
+
+    #[test]
+    fn powershell_receives_the_installed_script_path_as_one_argument() {
+        let temporary = TestDirectory::new();
+        let command =
+            NextflowExtension::cache_manager_process(Os::Windows, "pwsh", "26.04", &temporary.0)
+                .unwrap();
+        let script = temporary.0.join(WINDOWS_CACHE_MANAGER_PATH);
+
+        assert_eq!(command.command, "pwsh");
+        assert_eq!(
+            command.args,
+            [
+                "-NoLogo",
+                "-NoProfile",
+                "-NonInteractive",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-File",
+                script.to_str().unwrap(),
+                "resolve",
+                "26.04",
+            ]
+        );
+        assert_eq!(
+            fs::read_to_string(script).unwrap(),
+            WINDOWS_CACHE_MANAGER_SCRIPT
+        );
+    }
 
     #[test]
     fn user_settings_are_merged_with_workspace_defaults() {
